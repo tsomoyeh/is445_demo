@@ -7,67 +7,134 @@
 
 
 import streamlit as st
+import pandas as pd
 import altair as alt
-from vega_datasets import data
- 
+
 st.title("Streamlit App for IS445: ID23358")
 
 st.text("The URL for this app is: https://is445demo-snc3cjgwbgx6bkelfbrkyr.streamlit.app")
 
-source = data.seattle_weather()
+# -----------------------------------------------------------------------------
+# Load the BFRO Bigfoot sighting reports dataset.
+# Note: this is the SAME dataset I used in Homework #5, but the visualizations
+# below are new — I am NOT reusing the plots from Homework #5.
+# -----------------------------------------------------------------------------
+@st.cache_data
+def load_data():
+    url = "https://raw.githubusercontent.com/UIUC-iSchool-DataViz/is445_data/main/bfro_reports_fall2022.csv"
+    df = pd.read_csv(url)
+    df["date"] = pd.to_datetime(df["date"], errors="coerce")
+    df["year"] = df["date"].dt.year
+    df = df.dropna(subset=["year", "classification", "state", "season", "latitude", "longitude"])
+    df["year"] = df["year"].astype(int)
+    return df
 
-scale = alt.Scale(
-    domain=["sun", "fog", "drizzle", "rain", "snow"],
-    range=["#e7ba52", "#a7a7a7", "#aec7e8", "#1f77b4", "#9467bd"],
-)
-color = alt.Color("weather:N", scale=scale)
+df = load_data()
 
-# We create two selections:
-# - a brush that is active on the top panel
-# - a multi-click that is active on the bottom panel
-brush = alt.selection_interval(encodings=["x"])
-click = alt.selection_point(encodings=["color"])
-
-# Top panel is scatter plot of temperature vs time
-points = (
-    alt.Chart()
-    .mark_point()
-    .encode(
-        alt.X("monthdate(date):T", title="Date (Month Year)"),
-        alt.Y(
-            "temp_max:Q",
-            title="Maximum Daily Temperature (C)",
-            scale=alt.Scale(domain=[-5, 40]),
-        ),
-        color=alt.condition(brush, color, alt.value("lightgray")),
-        size=alt.Size("precipitation:Q", scale=alt.Scale(range=[5, 200])),
-    )
-    .properties(width=550, height=300)
-    .add_params(brush)
-    .transform_filter(click)
+st.header("BFRO Bigfoot Sighting Reports")
+st.markdown(
+    "The Bigfoot Field Researchers Organization (BFRO) collects public reports of "
+    "alleged Bigfoot sightings across the United States. This app presents two new "
+    "views of that dataset that I did NOT use in Homework #5: a seasonal breakdown "
+    "by report classification, and an interactive year-filtered sightings map."
 )
 
-# Bottom panel is a bar chart of weather type
-bars = (
-    alt.Chart()
+# =============================================================================
+# PLOT 1 (static): Reports by Season and BFRO Classification
+# =============================================================================
+st.subheader("Plot 1: Reports by Season and Classification")
+
+season_order = ["Spring", "Summer", "Fall", "Winter"]
+season_data = df[df["season"].isin(season_order)]
+
+chart1 = (
+    alt.Chart(season_data)
     .mark_bar()
     .encode(
-        x="count()",
-        y="weather:N",
-        color=alt.condition(click, color, alt.value("lightgray")),
+        x=alt.X("season:N", sort=season_order, title="Season"),
+        y=alt.Y("count():Q", title="Number of Reports"),
+        color=alt.Color(
+            "classification:N",
+            scale=alt.Scale(scheme="tableau10"),
+            title="Classification",
+        ),
+        xOffset=alt.XOffset("classification:N"),
+        tooltip=["season", "classification", alt.Tooltip("count():Q", title="Reports")],
     )
-    .transform_filter(brush)
-    .properties(
-        width=550,
-    )
-    .add_params(click)
+    .properties(width=600, height=400, title="BFRO Reports by Season and Classification")
 )
 
-chart = alt.vconcat(points, bars, data=source, title="Seattle Weather - 2013 to 2016")
+st.altair_chart(chart1, use_container_width=True)
 
-tab1, tab2 = st.tabs(["Streamlit theme (default)", "Altair native theme"])
+st.markdown(
+    "**About Plot 1.** This grouped bar chart breaks the BFRO reports down by **season** "
+    "(nominal, ordered Spring → Winter) and splits each season's bar by BFRO **classification** "
+    "(Class A = clear sighting, Class B = indirect evidence, Class C = secondhand). I chose a "
+    "grouped bar instead of a stacked bar so viewers can compare Class A, B, and C counts "
+    "side-by-side within one season, which a stack would make harder. Season is on the x-axis "
+    "with an explicit sort so winter does not land before spring alphabetically, and the "
+    "`tableau10` categorical scheme gives three clearly distinct hues without implying a ranking "
+    "between classifications. The chart surfaces a clear seasonal pattern: Summer and Fall see "
+    "the most reports overall, and Class A (visual) and Class B (indirect) stay roughly tied "
+    "across seasons, while Class C is almost invisible. If I had more time I would add a "
+    "normalized version (percentage of each season) so seasons with very different totals could "
+    "be compared on the same scale."
+)
 
-with tab1:
-    st.altair_chart(chart, theme="streamlit", use_container_width=True)
-with tab2:
-    st.altair_chart(chart, theme=None, use_container_width=True)
+# =============================================================================
+# PLOT 2 (interactive via Streamlit): Sightings map filtered by year range
+# =============================================================================
+st.subheader("Plot 2: Sightings Map Filtered by Year")
+
+min_year = int(df["year"].min())
+max_year = int(df["year"].max())
+
+# The interactivity comes from a Streamlit slider that filters the data before
+# it is passed to Altair. This goes beyond Altair's built-in pan/zoom/tooltip.
+year_range = st.slider(
+    "Select year range for the map:",
+    min_value=min_year,
+    max_value=max_year,
+    value=(2000, 2015),
+    step=1,
+)
+
+filtered = df[(df["year"] >= year_range[0]) & (df["year"] <= year_range[1])]
+
+st.text(f"Showing {len(filtered):,} reports from {year_range[0]} to {year_range[1]}.")
+
+chart2 = (
+    alt.Chart(filtered)
+    .mark_circle(opacity=0.5)
+    .encode(
+        longitude="longitude:Q",
+        latitude="latitude:Q",
+        color=alt.Color(
+            "classification:N",
+            scale=alt.Scale(scheme="tableau10"),
+            title="Classification",
+        ),
+        size=alt.value(40),
+        tooltip=["state", "season", "year", "classification"],
+    )
+    .properties(width=700, height=450, title="BFRO Sightings in the Selected Year Range")
+    .project(type="albersUsa")
+)
+
+st.altair_chart(chart2, use_container_width=True)
+
+st.markdown(
+    "**About Plot 2.** This map plots every BFRO report in the selected year range as a "
+    "point positioned by its reported **latitude** and **longitude** (both quantitative), "
+    "colored by **classification** (nominal, same `tableau10` palette as Plot 1 for "
+    "consistency). The interactivity is a **Streamlit year-range slider** that filters the "
+    "dataframe before it reaches Altair — this is real interactivity beyond Altair's built-in "
+    "pan/zoom or tooltip, because it changes which rows are drawn at all. I used an "
+    "`albersUsa` projection because it preserves area for the continental US, and I set "
+    "opacity to 0.5 so overlapping markers in dense regions (the Pacific Northwest, the Ohio "
+    "Valley) read as darker clusters rather than one solid blob. Dragging the slider makes a "
+    "real pattern visible: reports concentrate on the West Coast and the eastern half of the "
+    "country throughout, but the 2004–2008 window shows a noticeable jump in total density. "
+    "If I had more time I would add a state-level choropleth layer behind the points so the "
+    "viewer could also see per-state rates, and I would clip stray points outside the US bounds."
+)
